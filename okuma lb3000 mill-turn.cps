@@ -220,7 +220,7 @@ properties = {
   // CUSTOM: spindle gear-range output (M41 low / M42 high)
   useGearRanges: {
     title      : "Output spindle gear-range codes",
-    description: "When on, emits an M41/M42 gear-range code alongside each spindle-on block. M41 (low range) is used for live-tool sections (milling and off-center / indexed drilling). M42 (high range) is used for everything spun on the main spindle, including on-center drilling. Leave off for machines without selectable gear ranges.",
+    description: "When on, emits an M41/M42 gear-range code alongside spindle-on blocks. M41 (low range) is used for live-tool milling and M42 (high range) for main-spindle work, including axial center drilling. Non-axial drilling runs in M110 C-axis mode and does not emit a gear-range code. Leave off for machines without selectable gear ranges.",
     group      : "spindle",
     type       : "boolean",
     value      : true,
@@ -1272,12 +1272,11 @@ function onOpen() {
     }
   }
 
-  // CUSTOM: include G180 (live-tool cycle cancel) alongside G80 on the setup
-  // line, instead of letting the first onCycleEnd before a G181 emit a stray
-  // G180. Two calls to gCycleModal.format() in the same block: the first emits
-  // G80 and sets the modal to 80, the second emits G180 and sets it to 180.
-  // The modal ends primed at 180 so the first pre-G181 onCycleEnd is a no-op.
-  writeBlock(gAbsIncModal.format(90), gCycleModal.format(80), gCycleModal.format(180));
+  // CUSTOM: prime the live-tool cycle cancel on the setup line. This control
+  // does not recognize G80 at program start; live-tool drilling cycles use
+  // G180/G181/G183 instead. The modal ends primed at 180 so the first
+  // pre-G181 onCycleEnd is a no-op.
+  writeBlock(gAbsIncModal.format(90), gCycleModal.format(180));
   if (getProperty("useShortestDirection")) {
     writeBlock(mFormat.format(960));
   }
@@ -3965,6 +3964,12 @@ function startSpindle(tappingMode, forceRPMMode, initialPosition) {
   var __spindleAlreadyOn = (__activeSpindle == SPINDLE_LIVE) ? machineState.liveToolIsActive :
                            (__activeSpindle == SPINDLE_SUB)  ? machineState.subSpindleIsActive :
                                                                machineState.mainSpindleIsActive;
+  // CUSTOM: live-tool drilling uses M110 C-axis mode. It uses the live-tool
+  // SB= speed but does not select a spindle gear; main-spindle axial drilling
+  // keeps its S/M42 output.
+  var __nonAxialDrilling = currentSection &&
+    isDrillingCycle(currentSection, false) &&
+    __activeSpindle == SPINDLE_LIVE;
 
   if (false /*tappingMode*/) {
     spindleDir = mFormat.format(getCode("RIGID_TAPPING", getSpindle(TOOL)));
@@ -3990,12 +3995,16 @@ function startSpindle(tappingMode, forceRPMMode, initialPosition) {
     spindleMode = getCode("CONSTANT_SURFACE_SPEED_OFF", getSpindle(TOOL));
   }
 
-  var scode = getSpindle(TOOL) == SPINDLE_LIVE ? sbOutput.format(_spindleSpeed) : sOutput.format(_spindleSpeed);
-  // CUSTOM: optional M41 (low / live tool) / M42 (high / main spindle) gear-range code,
-  // suppressed when the gear hasn't actually changed since the last emission.
+  var scode = __activeSpindle == SPINDLE_LIVE ? sbOutput.format(_spindleSpeed) : sOutput.format(_spindleSpeed);
+  // CUSTOM: live-tool speed is SB=, not the main-spindle S word. Do not emit
+  // G96/G97 with live-tool speed; G97 requires an S-word on this control.
+  var spindleModeCode = __activeSpindle == SPINDLE_LIVE ? "" : gSpindleModeModal.format(spindleMode);
+  // CUSTOM: optional M41 (low / live tool) / M42 (high / main spindle) gear-range code.
+  // Suppress gearing for non-axial drilling in M110 mode, and suppress a
+  // redundant code when the gear has not actually changed since last output.
   var gearCode = "";
-  if (getProperty("useGearRanges")) {
-    var __newGear = (getSpindle(TOOL) == SPINDLE_LIVE) ? 41 : 42;
+  if (getProperty("useGearRanges") && !__nonAxialDrilling) {
+    var __newGear = (__activeSpindle == SPINDLE_LIVE) ? 41 : 42;
     if (__newGear != lastEmittedGear) {
       gearCode = mFormat.format(__newGear);
       lastEmittedGear = __newGear;
@@ -4010,7 +4019,7 @@ function startSpindle(tappingMode, forceRPMMode, initialPosition) {
     spindleDir = "";
   }
 
-  writeBlock(gSpindleModeModal.format(spindleMode), scode, gearCode, spindleDir);
+  writeBlock(spindleModeCode, scode, gearCode, spindleDir);
   // wait for spindle here if required
 
   lastSpindleMode = tool.getSpindleMode();

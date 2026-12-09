@@ -1325,7 +1325,15 @@ function writeEnsureStartPallet(label) {
   writeComment("ENSURE PALLET " + expr + " IS LOADED");
   writeBlock("IF [VPLTK EQ " + expr + "] N" + label);
   writeBlock(mFormat.format(M.PALLET_CHANGE), "(PALLET CHANGE)");
-  writeBlock("N" + label);
+  writeLabelBlock(label);
+}
+
+// CUSTOM: writes a named-sequence label block (e.g. NSTART) WITHOUT a leading
+// sequence number. Okuma rejects two N-words in one block, so writeBlock's
+// automatic "N5" prefix would produce an illegal "N5 NSTART" line. The label
+// itself (N + up to 5 alphanumerics) is the block's only N-word.
+function writeLabelBlock(label) {
+  writeWords("N" + label + getSetting("writeBlockSuffix", ""));
 }
 
 // WCS-number formatters. During Continuous capture they wrap the number in the
